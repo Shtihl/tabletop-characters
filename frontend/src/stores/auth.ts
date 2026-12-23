@@ -17,6 +17,7 @@ import type {
   User,
   UserSettings,
 } from '@/shared/types'
+import { useCharactersStore } from '@/stores/characters'
 
 type AuthStatus = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -97,6 +98,7 @@ export const useAuthStore = defineStore('auth', {
       this.identities = []
       this.settings = null
       setCsrfToken(null)
+      useCharactersStore().reset()
     },
 
     async _refreshAnonymousCsrf(): Promise<void> {

@@ -3,6 +3,7 @@ const THEME_STORAGE_KEY = 'tc:theme'
 
 export const PASSWORD_MIN_LENGTH = 8
 export const DISPLAY_NAME_MAX_LENGTH = 100
+export const CHARACTER_NAME_MAX_LENGTH = 100
 
 export function isValidEmail(value: string): boolean {
   return EMAIL_RE.test(value.trim())
@@ -34,6 +35,15 @@ export function validateDisplayName(value: string): string | null {
   if (!trimmed) return 'Введите имя'
   if (trimmed.length > DISPLAY_NAME_MAX_LENGTH) {
     return `Имя не должно превышать ${DISPLAY_NAME_MAX_LENGTH} символов`
+  }
+  return null
+}
+
+export function validateCharacterName(value: string): string | null {
+  const trimmed = value.trim()
+  if (!trimmed) return 'Введите имя персонажа'
+  if (trimmed.length > CHARACTER_NAME_MAX_LENGTH) {
+    return `Имя не должно превышать ${CHARACTER_NAME_MAX_LENGTH} символов`
   }
   return null
 }

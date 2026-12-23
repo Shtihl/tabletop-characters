@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from app.core.errors import DuplicateError
-from app.core.models import ExternalIdentity, Session, User
+from app.core.models import Character, ExternalIdentity, Session, User
 
 
 class MemoryUserRepository:
@@ -143,10 +144,96 @@ class MemorySessionRepository:
 
 class MemoryCharacterRepository:
     def __init__(self) -> None:
-        self._items: dict[str, dict] = {}
+        self._items: dict[str, Character] = {}
+
+    async def list(
+        self,
+        owner_id: str,
+        *,
+        status: str | None = None,
+        ruleset: str | None = None,
+        q: str | None = None,
+        sort: str = "updated",
+        page: int = 1,
+        size: int = 20,
+    ) -> tuple[list[Character], int]:
+        query = (q or "").strip().lower()
+        items = [
+            item
+            for item in self._items.values()
+            if item.owner_id == owner_id
+            and (status is None or item.status == status)
+            and (ruleset is None or item.ruleset_code == ruleset)
+            and (
+                not query
+                or query in item.name.lower()
+                or any(query in cls.name.lower() for cls in item.summary.classes)
+            )
+        ]
+        if sort == "name":
+            items.sort(key=lambda item: (item.name.lower(), item.id))
+        else:
+            items.sort(key=lambda item: (item.updated_at, item.id), reverse=True)
+        total = len(items)
+        start = (page - 1) * size
+        page_items = [item.model_copy(deep=True) for item in items[start : start + size]]
+        return page_items, total
+
+    async def count_by_owner(self, owner_id: str) -> int:
+        return sum(1 for item in self._items.values() if item.owner_id == owner_id)
+
+    async def get(self, owner_id: str, character_id: str) -> Character | None:
+        item = self._items.get(character_id)
+        if item is None or item.owner_id != owner_id:
+            return None
+        return item.model_copy(deep=True)
+
+    async def create(self, character: Character) -> Character:
+        if character.id in self._items:
+            raise DuplicateError("character_id")
+        self._items[character.id] = character.model_copy(deep=True)
+        return character.model_copy(deep=True)
+
+    async def update_if_version(
+        self,
+        owner_id: str,
+        character_id: str,
+        *,
+        expected_version: int,
+        updates: dict[str, Any],
+    ) -> Character | None:
+        item = self._items.get(character_id)
+        if item is None or item.owner_id != owner_id or item.version != expected_version:
+            return None
+        payload = item.model_dump()
+        payload.update(updates)
+        payload["version"] = expected_version + 1
+        updated = Character.model_validate(payload)
+        self._items[character_id] = updated
+        return updated.model_copy(deep=True)
+
+    async def update(
+        self, owner_id: str, character_id: str, *, updates: dict[str, Any]
+    ) -> Character | None:
+        item = self._items.get(character_id)
+        if item is None or item.owner_id != owner_id:
+            return None
+        payload = item.model_dump()
+        payload.update(updates)
+        payload["version"] = item.version + 1
+        updated = Character.model_validate(payload)
+        self._items[character_id] = updated
+        return updated.model_copy(deep=True)
+
+    async def delete(self, owner_id: str, character_id: str) -> bool:
+        item = self._items.get(character_id)
+        if item is None or item.owner_id != owner_id:
+            return False
+        del self._items[character_id]
+        return True
 
     async def delete_by_owner(self, owner_id: str) -> int:
-        ids = [k for k, v in self._items.items() if v.get("owner_id") == owner_id]
+        ids = [k for k, v in self._items.items() if v.owner_id == owner_id]
         for item_id in ids:
             del self._items[item_id]
         return len(ids)

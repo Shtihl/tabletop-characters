@@ -19,6 +19,9 @@ from app.modules.account.router import router as account_router
 from app.modules.auth.oauth import build_oauth_registry
 from app.modules.auth.router import router as auth_router
 from app.modules.auth.service import AuthService
+from app.modules.characters.router import router as characters_router
+from app.modules.characters.router import rules_router as rules_router
+from app.modules.characters.service import CharacterService
 from app.modules.meta.router import router as meta_router
 from app.repositories import Repositories, build_repositories
 
@@ -45,6 +48,7 @@ def create_app(
         repos = repositories or build_repositories(settings)
         app.state.repos = repos
         app.state.auth_service = AuthService(repos, settings)
+        app.state.character_service = CharacterService(repos, settings)
         app.state.oauth_registry = build_oauth_registry(settings)
         app.state.rate_limiter = RateLimiter(
             settings.rate_limit_attempts, settings.rate_limit_window_seconds
@@ -75,9 +79,11 @@ def create_app(
     # --- exception handlers -------------------------------------------------
     @app.exception_handler(ServiceError)
     async def handle_service_error(request: Request, exc: ServiceError) -> JSONResponse:
+        content: dict[str, Any] = {"detail": exc.detail}
+        content.update(exc.extra)
         return JSONResponse(
             status_code=exc.status_code,
-            content={"detail": exc.detail},
+            content=content,
             headers=exc.headers or None,
         )
 
@@ -123,6 +129,8 @@ def create_app(
     app.include_router(auth_router)
     app.include_router(account_router)
     app.include_router(meta_router)
+    app.include_router(characters_router)
+    app.include_router(rules_router)
 
     @app.get("/api/health")
     async def health(request: Request) -> dict[str, str]:

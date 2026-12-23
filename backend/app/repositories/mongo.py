@@ -1,14 +1,15 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any
 
 from pydantic import ValidationError
-from pymongo import ASCENDING, AsyncMongoClient
+from pymongo import ASCENDING, DESCENDING, AsyncMongoClient, ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from app.core.errors import DuplicateError, StorageError
-from app.core.models import ExternalIdentity, Session, User
+from app.core.models import Character, ExternalIdentity, Session, User
 
 
 def _to_doc(model: Any) -> dict[str, Any]:
@@ -188,6 +189,105 @@ class MongoCharacterRepository:
     def __init__(self, db: Any) -> None:
         self._col = db["characters"]
 
+    async def list(
+        self,
+        owner_id: str,
+        *,
+        status: str | None = None,
+        ruleset: str | None = None,
+        q: str | None = None,
+        sort: str = "updated",
+        page: int = 1,
+        size: int = 20,
+    ) -> tuple[list[Character], int]:
+        query: dict[str, Any] = {"owner_id": owner_id}
+        if status:
+            query["status"] = status
+        if ruleset:
+            query["ruleset_code"] = ruleset
+        if q and q.strip():
+            pattern = re.escape(q.strip())
+            query["$or"] = [
+                {"name": {"$regex": pattern, "$options": "i"}},
+                {"summary.classes.name": {"$regex": pattern, "$options": "i"}},
+            ]
+        if sort == "name":
+            ordering = [("name", ASCENDING), ("_id", ASCENDING)]
+        else:
+            ordering = [("updated_at", DESCENDING), ("_id", ASCENDING)]
+        try:
+            total = int(await self._col.count_documents(query))
+            cursor = (
+                self._col.find(query)
+                .sort(ordering)
+                .skip((page - 1) * size)
+                .limit(size)
+            )
+            docs = [doc async for doc in cursor]
+        except PyMongoError as exc:
+            raise StorageError("MongoDB characters read failed") from exc
+        return [_from_doc(Character, doc) for doc in docs], total
+
+    async def count_by_owner(self, owner_id: str) -> int:
+        try:
+            return int(await self._col.count_documents({"owner_id": owner_id}))
+        except PyMongoError as exc:
+            raise StorageError("MongoDB characters read failed") from exc
+
+    async def get(self, owner_id: str, character_id: str) -> Character | None:
+        try:
+            doc = await self._col.find_one({"_id": character_id, "owner_id": owner_id})
+        except PyMongoError as exc:
+            raise StorageError("MongoDB characters read failed") from exc
+        return _from_doc(Character, doc)
+
+    async def create(self, character: Character) -> Character:
+        try:
+            await self._col.insert_one(_to_doc(character))
+        except DuplicateKeyError as exc:
+            raise DuplicateError("character_id") from exc
+        except PyMongoError as exc:
+            raise StorageError("MongoDB characters write failed") from exc
+        return character
+
+    async def update_if_version(
+        self,
+        owner_id: str,
+        character_id: str,
+        *,
+        expected_version: int,
+        updates: dict[str, Any],
+    ) -> Character | None:
+        try:
+            doc = await self._col.find_one_and_update(
+                {"_id": character_id, "owner_id": owner_id, "version": expected_version},
+                {"$set": updates, "$inc": {"version": 1}},
+                return_document=ReturnDocument.AFTER,
+            )
+        except PyMongoError as exc:
+            raise StorageError("MongoDB characters write failed") from exc
+        return _from_doc(Character, doc)
+
+    async def update(
+        self, owner_id: str, character_id: str, *, updates: dict[str, Any]
+    ) -> Character | None:
+        try:
+            doc = await self._col.find_one_and_update(
+                {"_id": character_id, "owner_id": owner_id},
+                {"$set": updates, "$inc": {"version": 1}},
+                return_document=ReturnDocument.AFTER,
+            )
+        except PyMongoError as exc:
+            raise StorageError("MongoDB characters write failed") from exc
+        return _from_doc(Character, doc)
+
+    async def delete(self, owner_id: str, character_id: str) -> bool:
+        try:
+            result = await self._col.delete_one({"_id": character_id, "owner_id": owner_id})
+        except PyMongoError as exc:
+            raise StorageError("MongoDB characters delete failed") from exc
+        return result.deleted_count > 0
+
     async def delete_by_owner(self, owner_id: str) -> int:
         try:
             result = await self._col.delete_many({"owner_id": owner_id})
@@ -223,7 +323,10 @@ class MongoRepositories:
             await self._db["sessions"].create_index([("user_id", ASCENDING)])
             await self._db["sessions"].create_index("expires_at", expireAfterSeconds=0)
             await self._db["characters"].create_index(
-                [("owner_id", ASCENDING), ("status", ASCENDING), ("updated_at", -1)]
+                [("owner_id", ASCENDING), ("status", ASCENDING), ("updated_at", DESCENDING)]
+            )
+            await self._db["characters"].create_index(
+                [("owner_id", ASCENDING), ("ruleset_code", ASCENDING)]
             )
         except PyMongoError as exc:
             raise StorageError("MongoDB index creation failed") from exc

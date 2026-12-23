@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Protocol
+from typing import Any, Protocol
 
-from app.core.models import ExternalIdentity, Session, User
+from app.core.models import Character, ExternalIdentity, Session, User
 
 
 class UserRepository(Protocol):
@@ -37,6 +37,32 @@ class SessionRepository(Protocol):
 
 
 class CharacterRepository(Protocol):
+    async def list(
+        self,
+        owner_id: str,
+        *,
+        status: str | None = None,
+        ruleset: str | None = None,
+        q: str | None = None,
+        sort: str = "updated",
+        page: int = 1,
+        size: int = 20,
+    ) -> tuple[list[Character], int]: ...
+    async def count_by_owner(self, owner_id: str) -> int: ...
+    async def get(self, owner_id: str, character_id: str) -> Character | None: ...
+    async def create(self, character: Character) -> Character: ...
+    async def update_if_version(
+        self,
+        owner_id: str,
+        character_id: str,
+        *,
+        expected_version: int,
+        updates: dict[str, Any],
+    ) -> Character | None: ...
+    async def update(
+        self, owner_id: str, character_id: str, *, updates: dict[str, Any]
+    ) -> Character | None: ...
+    async def delete(self, owner_id: str, character_id: str) -> bool: ...
     async def delete_by_owner(self, owner_id: str) -> int: ...
 
 

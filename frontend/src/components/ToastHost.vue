@@ -31,6 +31,14 @@ function kindClass(kind: string): string {
         >
           <span class="min-w-0 flex-1">{{ toast.message }}</span>
           <button
+            v-if="toast.actionLabel && toast.onAction"
+            type="button"
+            class="shrink-0 rounded-md border border-current/30 px-2 py-1 text-xs font-semibold hover:bg-black/10"
+            @click="ui.runAction(toast.id)"
+          >
+            {{ toast.actionLabel }}
+          </button>
+          <button
             type="button"
             class="shrink-0 rounded-md px-1.5 py-1 text-xs font-semibold opacity-75 hover:opacity-100"
             :aria-label="t('common.close')"

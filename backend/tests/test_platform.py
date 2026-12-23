@@ -38,7 +38,7 @@ def test_unknown_api_returns_json_404(client: TestClient) -> None:
         assert response.status_code == 404
         assert response.headers["content-type"].startswith("application/json")
         assert response.json() == {"detail": "Not found"}
-    post = client.post("/api/v1/characters")
+    post = client.post("/api/v1/unknown")
     assert post.status_code == 404
     assert post.json() == {"detail": "Not found"}
 

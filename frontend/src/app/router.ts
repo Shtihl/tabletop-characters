@@ -3,6 +3,8 @@ import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { i18n } from '@/i18n'
 import AboutPage from '@/pages/AboutPage.vue'
 import CharactersPage from '@/pages/CharactersPage.vue'
+import CharacterSheetPage from '@/pages/CharacterSheetPage.vue'
+import CharacterWizardPage from '@/pages/CharacterWizardPage.vue'
 import LoginPage from '@/pages/LoginPage.vue'
 import NotFoundPage from '@/pages/NotFoundPage.vue'
 import OAuthCallbackPage from '@/pages/OAuthCallbackPage.vue'
@@ -26,6 +28,18 @@ const routes: RouteRecordRaw[] = [
     name: 'characters',
     component: CharactersPage,
     meta: { requiresAuth: true, titleKey: 'characters.title' },
+  },
+  {
+    path: '/characters/new',
+    name: 'characterWizard',
+    component: CharacterWizardPage,
+    meta: { requiresAuth: true, titleKey: 'wizard.title' },
+  },
+  {
+    path: '/characters/:id',
+    name: 'characterSheet',
+    component: CharacterSheetPage,
+    meta: { requiresAuth: true, titleKey: 'sheet.title' },
   },
   {
     path: '/settings',

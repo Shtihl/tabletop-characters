@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -51,18 +51,34 @@ class Session(BaseModel):
     revoked_at: datetime | None = None
 
 
-class CharacterStub(BaseModel):
-    """Minimal stored character used for account cascade deletion in stage 1."""
+class CharacterSummaryClass(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
+    name: str
+    level: int
+    subclass: str | None = None
+
+
+class CharacterSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    classes: list[CharacterSummaryClass]
+    level: int
+    species: str | None = None
+    avatar_color: str
+
+
+class Character(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str
     owner_id: str
-    name: str = ""
-    ruleset_code: str = ""
+    ruleset_code: str
+    name: str
+    summary: CharacterSummary
     data: dict[str, Any] = Field(default_factory=dict)
     version: int = 1
-    status: str = "active"
+    status: Literal["active", "archived"] = "active"
     created_at: datetime
     updated_at: datetime
     archived_at: datetime | None = None

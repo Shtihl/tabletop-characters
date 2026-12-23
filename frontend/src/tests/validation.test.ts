@@ -4,6 +4,7 @@ import {
   initials,
   isValidEmail,
   sanitizeNext,
+  validateCharacterName,
   validateDisplayName,
   validateEmail,
   validatePassword,
@@ -58,6 +59,13 @@ describe('form validators', () => {
     expect(validateDisplayName('   ')).toBe('Введите имя')
     expect(validateDisplayName('Иван')).toBeNull()
     expect(validateDisplayName('x'.repeat(101))).toContain('100')
+  })
+
+  it('validates character name', () => {
+    expect(validateCharacterName('   ')).toBe('Введите имя персонажа')
+    expect(validateCharacterName('  Арамиль  ')).toBeNull()
+    expect(validateCharacterName('x'.repeat(100))).toBeNull()
+    expect(validateCharacterName('x'.repeat(101))).toContain('100')
   })
 })
 
