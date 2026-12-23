@@ -1,0 +1,68 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class UserSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    theme: str = "system"
+    locale: str = "ru"
+    default_ruleset: str = "dnd5e-2024"
+
+
+class User(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    email: str | None = None
+    password_hash: str | None = None
+    display_name: str
+    settings: UserSettings = Field(default_factory=UserSettings)
+    created_at: datetime
+    updated_at: datetime
+
+
+class ExternalIdentity(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    user_id: str
+    provider: str
+    provider_user_id: str
+    email_at_provider: str | None = None
+    linked_at: datetime
+
+
+class Session(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    user_id: str
+    token_hash: str
+    csrf_token: str
+    user_agent: str = ""
+    created_at: datetime
+    last_used_at: datetime
+    expires_at: datetime
+    revoked_at: datetime | None = None
+
+
+class CharacterStub(BaseModel):
+    """Minimal stored character used for account cascade deletion in stage 1."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    owner_id: str
+    name: str = ""
+    ruleset_code: str = ""
+    data: dict[str, Any] = Field(default_factory=dict)
+    version: int = 1
+    status: str = "active"
+    created_at: datetime
+    updated_at: datetime
+    archived_at: datetime | None = None
