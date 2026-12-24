@@ -7,7 +7,7 @@ const props = withDefaults(
     open: boolean
     title: string
     subtitle?: string
-    size?: 'sm' | 'md'
+    size?: 'sm' | 'md' | 'lg'
   }>(),
   { size: 'md', subtitle: '' },
 )
@@ -102,7 +102,7 @@ onBeforeUnmount(unbind)
           :aria-labelledby="titleId"
           tabindex="-1"
           class="dialog-panel flex max-h-[92dvh] w-full flex-col overflow-hidden border border-line bg-surface text-ink shadow-2xl rounded-t-2xl sm:rounded-card"
-          :class="size === 'sm' ? 'max-w-sm' : 'max-w-md'"
+          :class="size === 'sm' ? 'max-w-sm' : size === 'lg' ? 'max-w-[720px]' : 'max-w-md'"
         >
           <div class="flex items-start justify-between gap-3 border-b border-line px-4 py-3.5 sm:px-5">
             <div class="min-w-0">

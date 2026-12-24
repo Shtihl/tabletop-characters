@@ -5,11 +5,12 @@ from datetime import datetime
 from typing import Any
 
 from pydantic import ValidationError
-from pymongo import ASCENDING, DESCENDING, AsyncMongoClient, ReturnDocument
+from pymongo import ASCENDING, DESCENDING, AsyncMongoClient, ReplaceOne, ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from app.core.errors import DuplicateError, StorageError
-from app.core.models import Character, ExternalIdentity, Session, User
+from app.core.models import Character, ExternalIdentity, Session, SrdEntry, User
+from app.modules.srd.packs import KIND_ORDER, load_srd_packs
 
 
 def _to_doc(model: Any) -> dict[str, Any]:
@@ -296,6 +297,85 @@ class MongoCharacterRepository:
         return int(result.deleted_count)
 
 
+class MongoSrdRepository:
+    def __init__(self, db: Any) -> None:
+        self._col = db["srd_entries"]
+
+    async def list(
+        self,
+        ruleset_code: str,
+        *,
+        kind: str | None = None,
+        q: str | None = None,
+        offset: int = 0,
+        limit: int = 100,
+    ) -> tuple[list[SrdEntry], int]:
+        query: dict[str, Any] = {"ruleset_code": ruleset_code}
+        if kind:
+            query["kind"] = kind
+        text = (q or "").strip()
+        if text:
+            pattern = re.escape(text)
+            query["$or"] = [
+                {"name": {"$regex": pattern, "$options": "i"}},
+                {"slug": {"$regex": pattern, "$options": "i"}},
+                {"summary": {"$regex": pattern, "$options": "i"}},
+            ]
+        try:
+            total = int(await self._col.count_documents(query))
+            cursor = (
+                self._col.find(query)
+                .sort([("kind", ASCENDING), ("name", ASCENDING), ("slug", ASCENDING)])
+                .skip(offset)
+                .limit(limit)
+            )
+            docs = [doc async for doc in cursor]
+        except PyMongoError as exc:
+            raise StorageError("MongoDB SRD read failed") from exc
+        items = [_from_doc(SrdEntry, doc) for doc in docs]
+        if kind is None and not text:
+            items.sort(
+                key=lambda entry: (
+                    KIND_ORDER.index(entry.kind) if entry.kind in KIND_ORDER else 99,
+                    entry.name.lower(),
+                )
+            )
+        return items, total
+
+    async def get(self, ruleset_code: str, kind: str, slug: str) -> SrdEntry | None:
+        try:
+            doc = await self._col.find_one(
+                {"ruleset_code": ruleset_code, "kind": kind, "slug": slug}
+            )
+        except PyMongoError as exc:
+            raise StorageError("MongoDB SRD read failed") from exc
+        return _from_doc(SrdEntry, doc)
+
+    async def kinds(self, ruleset_code: str) -> list[tuple[str, int]]:
+        try:
+            pipeline = [
+                {"$match": {"ruleset_code": ruleset_code}},
+                {"$group": {"_id": "$kind", "count": {"$sum": 1}}},
+            ]
+            rows = [row async for row in self._col.aggregate(pipeline)]
+        except PyMongoError as exc:
+            raise StorageError("MongoDB SRD read failed") from exc
+        counts = {str(row["_id"]): int(row["count"]) for row in rows}
+        return [(kind, counts[kind]) for kind in KIND_ORDER if kind in counts]
+
+    async def seed(self, entries: list[SrdEntry] | tuple[SrdEntry, ...]) -> int:
+        if not entries:
+            return 0
+        operations = [
+            ReplaceOne({"_id": entry.id}, _to_doc(entry), upsert=True) for entry in entries
+        ]
+        try:
+            await self._col.bulk_write(operations, ordered=False)
+        except PyMongoError as exc:
+            raise StorageError("MongoDB SRD seed failed") from exc
+        return len(entries)
+
+
 class MongoRepositories:
     def __init__(self, url: str, database: str) -> None:
         self._client = AsyncMongoClient(url, tz_aware=True)
@@ -304,6 +384,7 @@ class MongoRepositories:
         self.identities = MongoIdentityRepository(self._db)
         self.sessions = MongoSessionRepository(self._db)
         self.characters = MongoCharacterRepository(self._db)
+        self.srd = MongoSrdRepository(self._db)
 
     async def ensure_indexes(self) -> None:
         try:
@@ -328,8 +409,26 @@ class MongoRepositories:
             await self._db["characters"].create_index(
                 [("owner_id", ASCENDING), ("ruleset_code", ASCENDING)]
             )
+            await self._db["srd_entries"].create_index(
+                [
+                    ("ruleset_code", ASCENDING),
+                    ("content_version", ASCENDING),
+                    ("kind", ASCENDING),
+                    ("slug", ASCENDING),
+                ],
+                unique=True,
+                name="uniq_srd_entry",
+            )
+            await self._db["srd_entries"].create_index(
+                [("ruleset_code", ASCENDING), ("kind", ASCENDING), ("name", ASCENDING)],
+                name="srd_kind_name",
+            )
         except PyMongoError as exc:
             raise StorageError("MongoDB index creation failed") from exc
+        try:
+            await self.srd.seed(load_srd_packs())
+        except StorageError as exc:
+            raise StorageError("MongoDB SRD seed failed") from exc
 
     async def ping(self) -> None:
         try:

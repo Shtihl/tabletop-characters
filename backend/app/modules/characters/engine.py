@@ -17,6 +17,7 @@ from app.modules.characters.dnd import (
     DndSheet,
     empty_dnd_data,
 )
+from app.modules.srd.packs import class_metadata, species_metadata, subclass_metadata
 
 DND_RULESET_CODES = ("dnd5e-2014", "dnd5e-2024")
 RULESET_CODES = ("dnd5e-2014", "dnd5e-2024", "daggerheart")
@@ -44,6 +45,125 @@ FULL_CASTER_SLOTS: dict[int, dict[str, int]] = {
     20: {"1": 4, "2": 3, "3": 3, "4": 3, "5": 3, "6": 2, "7": 2, "8": 1, "9": 1},
 }
 HIT_DIE_SIDES = {"d6": 6, "d8": 8, "d10": 10, "d12": 12}
+
+# Used when an entry has no SRD ref or a manual class name.
+FALLBACK_CASTER_TYPES = {
+    "barbarian": "none",
+    "bard": "full",
+    "cleric": "full",
+    "druid": "full",
+    "fighter": "third",
+    "monk": "none",
+    "paladin": "half",
+    "ranger": "half",
+    "rogue": "third",
+    "sorcerer": "full",
+    "warlock": "pact",
+    "wizard": "full",
+}
+THIRD_CASTER_SUBCLASSES = ("eldritch knight", "arcane trickster")
+
+
+def _class_slug(entry: dict[str, Any]) -> str:
+    ref = entry.get("ref") or ""
+    if isinstance(ref, str) and ":class:" in ref:
+        return ref.rsplit(":class:", 1)[1]
+    return str(entry.get("name") or "").strip().lower()
+
+
+def _caster_type(ruleset_code: str, entry: dict[str, Any]) -> str:
+    meta = class_metadata(ruleset_code, entry.get("ref"), entry.get("name"))
+    if meta.get("spellcasting"):
+        value = meta["spellcasting"].get("type")
+        if isinstance(value, str):
+            return value
+    slug = _class_slug(entry)
+    return FALLBACK_CASTER_TYPES.get(slug, "full")
+
+
+def _is_third_caster_subclass(entry: dict[str, Any], ruleset_code: str) -> bool:
+    subclass = entry.get("subclass") or {}
+    name = str(subclass.get("name") or "").strip().lower()
+    meta = subclass_metadata(ruleset_code, subclass.get("ref"), subclass.get("name"))
+    slug = str(meta.get("slug") or "").strip().lower()
+    combined = f"{name} {slug}"
+    return any(needle in combined for needle in THIRD_CASTER_SUBCLASSES)
+
+
+def _pact_slot_level(warlock_level: int) -> int:
+    if warlock_level <= 0:
+        return 0
+    if warlock_level <= 2:
+        return 1
+    if warlock_level <= 4:
+        return 2
+    if warlock_level <= 6:
+        return 3
+    if warlock_level <= 8:
+        return 4
+    return 5
+
+
+def _half_caster_contribution(level: int, ruleset_code: str) -> int:
+    if ruleset_code == "dnd5e-2024":
+        return (level + 1) // 2
+    return level // 2
+
+
+def _ceil_div(value: int, divisor: int) -> int:
+    return (value + divisor - 1) // divisor
+
+
+def _dnd_slots_max(
+    caster_classes: list[dict[str, Any]], ruleset_code: str
+) -> tuple[dict[str, int], int, int]:
+    """Return (regular slots, warlock level, caster level) for a sheet."""
+    full_level = 0
+    half_level = 0
+    third_level = 0
+    warlock_level = 0
+    single_kind: str | None = None
+    single_level = 0
+
+    for entry in caster_classes:
+        level = int(entry["level"])
+        ctype = _caster_type(ruleset_code, entry)
+        if ctype == "pact" or _class_slug(entry) == "warlock":
+            warlock_level += level
+            continue
+        if ctype == "half":
+            if len(caster_classes) == 1 and single_kind is None:
+                single_kind = "half"
+                single_level = level
+            half_level += _half_caster_contribution(level, ruleset_code)
+        elif ctype == "third":
+            if _is_third_caster_subclass(entry, ruleset_code):
+                if len(caster_classes) == 1 and single_kind is None:
+                    single_kind = "third"
+                    single_level = level
+                third_level += level // 3
+            else:
+                # A class without a proper third-caster subclass is treated as
+                # a full caster to remain flexible for manual sheet edits.
+                full_level += level
+        elif ctype == "none":
+            # A spellcasting ability was set manually; honour it as a full caster.
+            full_level += level
+        else:
+            full_level += level
+
+    if len(caster_classes) == 1 and single_kind == "half":
+        if ruleset_code == "dnd5e-2014" and single_level < 2:
+            slots: dict[str, int] = {}
+        else:
+            slots = dict(FULL_CASTER_SLOTS.get(_ceil_div(single_level, 2), {}))
+        return slots, warlock_level, half_level
+    if len(caster_classes) == 1 and single_kind == "third":
+        slots = dict(FULL_CASTER_SLOTS.get(_ceil_div(single_level, 3), {}))
+        return slots, warlock_level, third_level
+    caster_level = max(0, min(20, full_level + half_level + third_level))
+    slots = dict(FULL_CASTER_SLOTS.get(caster_level, {}))
+    return slots, warlock_level, caster_level
 
 
 @dataclass
@@ -157,7 +277,7 @@ def _dnd_overrides(data: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in overrides.items() if value is not None}
 
 
-def compute_dnd(data: dict[str, Any]) -> dict[str, Any]:
+def compute_dnd(data: dict[str, Any], ruleset_code: str = "dnd5e-2024") -> dict[str, Any]:
     overrides = _dnd_overrides(data)
     abilities = data["abilities"]
     modifiers = {key: _modifier(abilities[key]) for key in ABILITY_KEYS}
@@ -198,12 +318,25 @@ def compute_dnd(data: dict[str, Any]) -> dict[str, Any]:
         max_dex = equipped_armor.get("max_dex")
         dex_part = dex_mod if max_dex is None else min(dex_mod, max_dex)
         armor_class = equipped_armor.get("base_ac", 10) + dex_part
+    elif classes:
+        # Unarmored Defense (Barbarian / Monk) only applies without body armor.
+        class_slugs = {_class_slug(entry) for entry in classes}
+        unarmored_options = [10 + dex_mod]
+        if "barbarian" in class_slugs:
+            unarmored_options.append(10 + dex_mod + modifiers["con"])
+        if "monk" in class_slugs:
+            unarmored_options.append(10 + dex_mod + modifiers["wis"])
+        armor_class = max(unarmored_options)
     armor_class += shield_bonus
     if "armor_class" in overrides:
         armor_class = overrides["armor_class"]
 
     species = data.get("species")
-    speed = overrides.get("speed", species["speed"] if species else 0)
+    species_speed = species["speed"] if species else 0
+    if species and not species_speed:
+        species_meta = species_metadata(ruleset_code, species.get("ref"), species.get("name"))
+        species_speed = int(species_meta.get("speed") or 0)
+    speed = overrides.get("speed", species_speed)
 
     hit_dice = {key: 0 for key in HIT_DIE_KEYS}
     hp_max = 0
@@ -225,8 +358,6 @@ def compute_dnd(data: dict[str, Any]) -> dict[str, Any]:
     if caster_classes:
         class_overrides = overrides.get("spellcasting") or {}
         spell_classes = []
-        full_caster_level = 0
-        warlock_level = 0
         for entry in caster_classes:
             ability = entry["spellcasting_ability"]
             save_dc = 8 + proficiency_bonus + modifiers[ability]
@@ -244,11 +375,9 @@ def compute_dnd(data: dict[str, Any]) -> dict[str, Any]:
                     "attack_bonus": attack_bonus,
                 }
             )
-            if entry["name"].strip().lower() == "warlock":
-                warlock_level += entry["level"]
-            else:
-                full_caster_level += entry["level"]
-        slots_max = dict(FULL_CASTER_SLOTS.get(min(full_caster_level, 20), {}))
+        slots_max, warlock_level, caster_level = _dnd_slots_max(
+            caster_classes, ruleset_code
+        )
         for key, maximum in (overrides.get("slot_max") or {}).items():
             if maximum > 0:
                 slots_max[key] = maximum
@@ -271,6 +400,8 @@ def compute_dnd(data: dict[str, Any]) -> dict[str, Any]:
             "classes": spell_classes,
             "slots_max": dict(sorted(slots_max.items(), key=lambda kv: int(kv[0]))),
             "pact_slots_max": pact_slots_max,
+            "pact_slot_level": _pact_slot_level(warlock_level),
+            "caster_level": caster_level if len(caster_classes) > 1 else 0,
         }
 
     attacks = []
@@ -327,7 +458,11 @@ def _damage_string(dice: str, bonus: int) -> str:
     return dice
 
 
-def validate_dnd_rules(data: dict[str, Any], computed: dict[str, Any]) -> list[RuleIssue]:
+def validate_dnd_rules(
+    data: dict[str, Any],
+    computed: dict[str, Any],
+    ruleset_code: str = "dnd5e-2024",
+) -> list[RuleIssue]:
     issues: list[RuleIssue] = []
     max_hp = computed["hp"]["max"]
     current_hp = data["combat"].get("current_hp", 0)
@@ -451,7 +586,7 @@ def validate_daggerheart_rules(data: dict[str, Any], computed: dict[str, Any]) -
 
 def compute_sheet(ruleset_code: str, data: dict[str, Any]) -> dict[str, Any]:
     if ruleset_code in DND_RULESET_CODES:
-        return compute_dnd(data)
+        return compute_dnd(data, ruleset_code)
     return compute_daggerheart(data)
 
 
@@ -460,5 +595,5 @@ def validate_rules(
 ) -> list[RuleIssue]:
     result = computed if computed is not None else compute_sheet(ruleset_code, data)
     if ruleset_code in DND_RULESET_CODES:
-        return validate_dnd_rules(data, result)
+        return validate_dnd_rules(data, result, ruleset_code)
     return validate_daggerheart_rules(data, result)

@@ -3,6 +3,8 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 
+withDefaults(defineProps<{ wide?: boolean }>(), { wide: false })
+
 import AvatarBadge from '@/components/AvatarBadge.vue'
 import BrandLogo from '@/components/BrandLogo.vue'
 import { describeError } from '@/shared/api'
@@ -180,7 +182,10 @@ async function logout(): Promise<void> {
       </div>
     </header>
 
-    <main class="mx-auto w-full max-w-5xl flex-1 px-4 py-5 sm:px-6 sm:py-7">
+    <main
+      class="mx-auto w-full flex-1 px-4 py-5 sm:px-6 sm:py-7"
+      :class="wide ? 'max-w-7xl' : 'max-w-5xl'"
+    >
       <slot />
     </main>
   </div>

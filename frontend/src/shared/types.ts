@@ -82,6 +82,9 @@ export interface Ruleset {
   code: RulesetCode
   title: string
   family: string
+  srd_available?: boolean
+  srd_version?: string | null
+  srd_entry_count?: number
 }
 
 export interface LicensePackage {

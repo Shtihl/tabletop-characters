@@ -83,8 +83,35 @@ Cookie:
 | Метод и путь | Доступ | Ответ |
 | --- | --- | --- |
 | `GET /api/health` | публичный | `200 {"status":"ok"}`; при недоступной БД `503` + `Retry-After: 5` |
-| `GET /api/v1/rulesets` | публичный | `200` — массив `{code, title, family}` в порядке `dnd5e-2024`, `dnd5e-2014`, `daggerheart` |
-| `GET /api/v1/meta/licenses` | публичный | `200 {"packages":[{code,title,version,license,attribution}]}`; сейчас `srd-5.1` и `srd-5.2` (CC BY 4.0) |
+| `GET /api/v1/rulesets` | публичный | `200` — массив `{code, title, family, srd_available, srd_version, srd_entry_count}` в порядке `dnd5e-2024` (`srd-5.2`, 831 запись), `dnd5e-2014` (`srd-5.1`, 1002 записи), `daggerheart` (`srd_available: false`, `srd_version: null`, `srd_entry_count: 0`) |
+| `GET /api/v1/meta/licenses` | публичный | `200 {"packages":[{code,title,version,license,attribution}]}`; `srd-5.1` и `srd-5.2` (CC BY 4.0) |
+
+### 2.1. Справочник SRD
+
+Маршруты публичные (без сессии и CSRF), доступны только для систем с SRD-пакетом: `dnd5e-2014` → `srd-5.1`, `dnd5e-2024` → `srd-5.2`. Для остальных систем (`daggerheart`) — `404 {"detail":"SRD недоступен для этой системы"}`. Данные читаются из коллекции `srd_entries` (пакеты загружаются при старте, см. [data-model.md](data-model.md)).
+
+| Метод и путь | Параметры / тело | Ответ |
+| --- | --- | --- |
+| `GET /api/v1/srd/{ruleset_code}/entries` | `kind?` — один из `class`, `subclass`, `species`, `subspecies`, `background`, `feat`, `feature`, `spell`, `equipment`; `q?` — строка до 200 символов (подстрочный поиск без учёта регистра по `name`, `slug` и `summary`, regex экранируется); `offset?` ≥ 0 (по умолчанию 0); `limit?` 1–200 (по умолчанию 100) | `200 {items: SrdEntryOut[], total, offset, limit}` |
+| `GET /api/v1/srd/{ruleset_code}/entries/{kind}/{slug}` | — | `200 SrdEntryOut` |
+| `GET /api/v1/srd/{ruleset_code}/kinds` | — | `200 {ruleset_code, content_version, kinds: [{kind, label, count}]}` в фиксированном порядке типов |
+
+```ts
+SrdEntryOut = {
+  ref: string              // "{content_version}:{kind}:{slug}", например "srd-5.2:species:elf"
+  ruleset_code: string     // dnd5e-2014 | dnd5e-2024
+  content_version: string  // srd-5.1 | srd-5.2
+  kind: string
+  slug: string
+  name: string
+  summary: string
+  source: string
+  license: string          // "CC BY 4.0"
+  data: Record<string, unknown> // структура, специфичная для kind (включая опции классов, снаряжение, заклинания и т.д.)
+}
+```
+
+Ошибки: неизвестный `kind` в фильтре списка — `422 {"detail":"Неизвестный тип записи SRD"}`; неизвестный `kind` или отсутствующая запись в detail — `404 {"detail":"Запись SRD не найдена"}`; нечисловой/выходящий за границы `offset`/`limit`/слишком длинный `q` — `422` Pydantic. Выбранные в листе сущности хранят `ref` и снимок полей; обновление пакета не переписывает листы.
 
 ## 3. Аутентификация
 
@@ -224,6 +251,7 @@ CharacterOut = CharacterListItemOut & {
 - Ошибки схемы Pydantic → `200` с `computed: {}` и списком `errors` (пути без префикса `data`).
 - Ошибки правил (например, `resource_overflow`) → `200` с рассчитанным `computed` и `errors`.
 - Маршрут ничего не сохраняет и не требует, чтобы `data` была полной для существующего персонажа, — но схема листа валидируется полностью (`extra="forbid"`, обязательные поля).
+- Для D&D 5e `computed.spellcasting` дополнительно содержит `pact_slot_level` (уровень ячеек договора, 0 без warlock) и `caster_level` (суммарный уровень заклинателя по правилам мультикласса; `0`, если кастер один). Полный состав `computed` — в [sheets/dnd5e.md](sheets/dnd5e.md).
 
 ## 7. Связанные документы
 

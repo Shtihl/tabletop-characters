@@ -61,19 +61,21 @@ erDiagram
         bool is_active
     }
     SRD_ENTRIES {
-        uuid _id PK
+        string _id PK "ref: srd-5.2:species:elf"
         string ruleset_code FK
         string content_version
         string kind
         string slug
         string name
+        string summary
+        string source
         object data
         string license
     }
 ```
 
-**Фактически на этапе 2 создаются коллекции:** `users`, `external_identities`, `sessions`, `characters`.
-`rulesets` и `srd_entries` — проектная модель для этапов 3–4 (импорт SRD и контент-пакета Daggerheart); сейчас перечень систем и лицензий отдаётся статически из `app/modules/meta/router.py`.
+**Фактически создаются коллекции:** `users`, `external_identities`, `sessions`, `characters`, `srd_entries` (на этапе 3).
+`rulesets` как коллекция пока не создаётся: перечень систем, флаги SRD и лицензии отдаются из `app/modules/meta/router.py` на основе загруженных пакетов.
 
 ## 2. Коллекции
 
@@ -164,15 +166,28 @@ erDiagram
 
 В документе **не хранится**: пересчитывается из `data` при чтении (`GET /characters/{id}`) и при сохранении (`POST`, `PUT`, `calculate`). Формат по системам — в [sheets/README.md](sheets/README.md), [sheets/dnd5e.md](sheets/dnd5e.md) и [sheets/daggerheart.md](sheets/daggerheart.md).
 
-### 2.5. `rulesets` и `srd_entries` (план, этапы 3–4)
+### 2.5. `srd_entries` (этап 3)
 
-Проектные коллекции справочника:
+Единая коллекция SRD-контента D&D 5e. Данные лежат в версионируемых пакетах `backend/app/data/srd/srd-5.1.json` (SRD 5.1, `dnd5e-2014`, 1002 записи) и `srd-5.2.json` (SRD 5.2, `dnd5e-2024`, 831 запись); пакеты генерируются детерминированно офлайн и читаются загрузчиком `app/modules/srd/packs.py` с кэшированием.
 
-- **`rulesets`** — `_id` (код системы), `title`, `family`, `schema_meta`, `is_active`.
-- **`srd_entries`** — единая коллекция контента: `_id`, `ruleset_code`, `content_version` (`srd-5.1`, `srd-5.2`, `daggerheart-...`), `kind` (`class`, `subclass`, `species`, `race`, `subrace`, `background`, `feat`, `spell`, `item`, `weapon`, `armor`, `domain`, `domain_card`, `ancestry`, `community`, ...), `slug`, `name`, `data`, `license`.
-- Индексы: `UNIQUE(ruleset_code, content_version, kind, slug)`, `(ruleset_code, kind)`, поиск по `name` в пределах kind.
+| Поле | Тип | Примечание |
+| --- | --- | --- |
+| `_id` | string | Он же `ref` записи: `f"{content_version}:{kind}:{slug}"`, например `srd-5.2:species:elf` |
+| `ruleset_code` | string | `dnd5e-2014` или `dnd5e-2024` |
+| `content_version` | string | `srd-5.1`, `srd-5.2` |
+| `kind` | string | Один из `class`, `subclass`, `species`, `subspecies`, `background`, `feat`, `feature`, `spell`, `equipment` |
+| `slug` | string | Стабильный идентификатор внутри пакета |
+| `name` | string | Название (данные SRD, обычно на английском) |
+| `summary` | string | Краткое описание для карточек/поиска |
+| `source` | string | Источник/принадлежность (например, `Cleric · Life`) |
+| `license` | string | `CC BY 4.0` |
+| `data` | object | Структура, специфичная для `kind` (опции класса, заклинания, снаряжение, черты и т.д.) |
 
-В `data` персонажа выбранные сущности хранятся как снимок с `ref` (например, `srd-5.2:species:elf`) и полями, влияющими на отображение/расчёт; `ref: null` — кастомный/ручной ввод. Обновление SRD-пакета не переписывает существующие листы.
+Индексы: уникальный `(ruleset_code, content_version, kind, slug)` (`uniq_srd_entry`) и `(ruleset_code, kind, name)` (`srd_kind_name`). При старте `ensure_indexes()` загружает пакеты и выполняет идемпотентный upsert `ReplaceOne({"_id": entry.id})`; `MemoryRepositories` наполняет SRD из тех же пакетов автоматически.
+
+`GET /api/v1/srd/{ruleset_code}/entries` фильтрует по `ruleset_code`/`kind`, ищет подстроку без учёта регистра по `name`, `slug`, `summary` (regex экранируется) и сортирует по порядку типов и имени. В `data` персонажа выбранные сущности хранятся как снимок с `ref` (`srd-5.2:species:elf`) и полями, влияющими на отображение/расчёт; `ref: null` — кастомный/ручной ввод. Обновление SRD-пакета не переписывает существующие листы.
+
+Проектная коллекция `rulesets` (`_id`, `title`, `family`, `schema_meta`, `is_active`) пока не создаётся: справочник систем и лицензий статичен и формируется из `srd`-пакетов.
 
 ## 3. Формат `data`
 
@@ -223,10 +238,25 @@ class CharacterRepository(Protocol):
     ) -> Character | None: ...
     async def delete(self, owner_id: str, character_id: str) -> bool: ...
     async def delete_by_owner(self, owner_id: str) -> int: ...
+
+class SrdRepository(Protocol):
+    async def list(
+        self,
+        ruleset_code: str,
+        *,
+        kind: str | None = None,
+        q: str | None = None,
+        offset: int = 0,
+        limit: int = 100,
+    ) -> tuple[list[SrdEntry], int]: ...
+    async def get(self, ruleset_code: str, kind: str, slug: str) -> SrdEntry | None: ...
+    async def kinds(self, ruleset_code: str) -> list[tuple[str, int]]: ...
+    async def seed(self, entries: Sequence[SrdEntry]) -> int: ...
 ```
 
-- `MemoryRepositories` используется в тестах и при `USE_MEMORY_DB=true`; данные живут в памяти процесса, `ensure_indexes`/`ping`/`close` — no-op.
-- `MongoRepositories` инкапсулирует индексы, TTL, `$set`/`$inc` и преобразование `_id` ↔ `id`. Ошибки PyMongo преобразуются в `StorageError`, дубликаты ключей — в `DuplicateError`.
+- `SrdRepository` (`list`, `get`, `kinds`, `seed`) обслуживает публичный справочник: чтение по `ruleset_code`, фильтр по `kind`, поиск `q`, пагинация `offset`/`limit`, агрегация количества по типам.
+- `MemoryRepositories` используется в тестах и при `USE_MEMORY_DB=true`; данные живут в памяти процесса, `ensure_indexes`/`ping`/`close` — no-op; SRD-записи загружаются из пакетов при создании репозитория.
+- `MongoRepositories` инкапсулирует индексы (включая `srd_entries` и стартовый upsert пакетов SRD), TTL, `$set`/`$inc` и преобразование `_id` ↔ `id`. Ошибки PyMongo преобразуются в `StorageError`, дубликаты ключей — в `DuplicateError`.
 - При переезде на PostgreSQL добавляются SQL-реализации тех же интерфейсов; сервисы и API не меняются.
 
 ## 6. Будущие сущности (вне MVP)

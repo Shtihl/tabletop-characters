@@ -4,7 +4,8 @@ from datetime import datetime
 from typing import Any
 
 from app.core.errors import DuplicateError
-from app.core.models import Character, ExternalIdentity, Session, User
+from app.core.models import Character, ExternalIdentity, Session, SrdEntry, User
+from app.modules.srd.packs import KIND_ORDER, load_srd_packs
 
 
 class MemoryUserRepository:
@@ -239,12 +240,80 @@ class MemoryCharacterRepository:
         return len(ids)
 
 
+class MemorySrdRepository:
+    def __init__(self, entries: tuple[SrdEntry, ...] | None = None) -> None:
+        self._items: dict[str, SrdEntry] = {}
+        for entry in entries if entries is not None else load_srd_packs():
+            self._items[entry.id] = entry.model_copy(deep=True)
+
+    async def list(
+        self,
+        ruleset_code: str,
+        *,
+        kind: str | None = None,
+        q: str | None = None,
+        offset: int = 0,
+        limit: int = 100,
+    ) -> tuple[list[SrdEntry], int]:
+        query = (q or "").strip().lower()
+        items = [
+            entry
+            for entry in self._items.values()
+            if entry.ruleset_code == ruleset_code
+            and (kind is None or entry.kind == kind)
+            and (
+                not query
+                or query in entry.name.lower()
+                or query in entry.slug.lower()
+                or query in entry.summary.lower()
+                or (entry.kind == "spell" and query in str(entry.data.get("school", "")).lower())
+            )
+        ]
+        kind_rank = {value: index for index, value in enumerate(KIND_ORDER)}
+        items.sort(
+            key=lambda entry: (
+                kind_rank.get(entry.kind, 99),
+                entry.name.lower(),
+                entry.slug,
+            )
+        )
+        total = len(items)
+        return [entry.model_copy(deep=True) for entry in items[offset : offset + limit]], total
+
+    async def get(self, ruleset_code: str, kind: str, slug: str) -> SrdEntry | None:
+        ref = f"{'srd-5.2' if ruleset_code == 'dnd5e-2024' else 'srd-5.1'}:{kind}:{slug}"
+        entry = self._items.get(ref)
+        if entry is None or entry.ruleset_code != ruleset_code:
+            for candidate in self._items.values():
+                if (
+                    candidate.ruleset_code == ruleset_code
+                    and candidate.kind == kind
+                    and candidate.slug == slug
+                ):
+                    return candidate.model_copy(deep=True)
+            return None
+        return entry.model_copy(deep=True)
+
+    async def kinds(self, ruleset_code: str) -> list[tuple[str, int]]:
+        counts: dict[str, int] = {}
+        for entry in self._items.values():
+            if entry.ruleset_code == ruleset_code:
+                counts[entry.kind] = counts.get(entry.kind, 0) + 1
+        return [(kind, counts[kind]) for kind in KIND_ORDER if kind in counts]
+
+    async def seed(self, entries: list[SrdEntry] | tuple[SrdEntry, ...]) -> int:
+        for entry in entries:
+            self._items[entry.id] = entry.model_copy(deep=True)
+        return len(entries)
+
+
 class MemoryRepositories:
     def __init__(self) -> None:
         self.users = MemoryUserRepository()
         self.identities = MemoryIdentityRepository()
         self.sessions = MemorySessionRepository()
         self.characters = MemoryCharacterRepository()
+        self.srd = MemorySrdRepository()
 
     async def ensure_indexes(self) -> None:
         return None

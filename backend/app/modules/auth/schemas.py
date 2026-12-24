@@ -108,6 +108,9 @@ class RulesetOut(BaseModel):
     code: str
     title: str
     family: str
+    srd_available: bool = False
+    srd_version: str | None = None
+    srd_entry_count: int = 0
 
 
 class LicensePackage(BaseModel):

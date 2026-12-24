@@ -3,13 +3,25 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from app.modules.auth.schemas import LicensePackage, LicensesResponse, RulesetOut
+from app.modules.srd.packs import pack_stats
 
 router = APIRouter(prefix="/api/v1", tags=["meta"])
 
 RULESETS = [
-    RulesetOut(code="dnd5e-2024", title="D&D 5e (2024)", family="dnd5e"),
-    RulesetOut(code="dnd5e-2014", title="D&D 5e (2014)", family="dnd5e"),
-    RulesetOut(code="daggerheart", title="Daggerheart", family="daggerheart"),
+    RulesetOut(
+        code="dnd5e-2024", title="D&D 5e (2024)", family="dnd5e", **pack_stats("dnd5e-2024")
+    ),
+    RulesetOut(
+        code="dnd5e-2014", title="D&D 5e (2014)", family="dnd5e", **pack_stats("dnd5e-2014")
+    ),
+    RulesetOut(
+        code="daggerheart",
+        title="Daggerheart",
+        family="daggerheart",
+        srd_available=False,
+        srd_version=None,
+        srd_entry_count=0,
+    ),
 ]
 
 LICENSES = [

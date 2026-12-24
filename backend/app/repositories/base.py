@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Protocol
 
-from app.core.models import Character, ExternalIdentity, Session, User
+from app.core.models import Character, ExternalIdentity, Session, SrdEntry, User
 
 
 class UserRepository(Protocol):
@@ -66,11 +66,27 @@ class CharacterRepository(Protocol):
     async def delete_by_owner(self, owner_id: str) -> int: ...
 
 
+class SrdRepository(Protocol):
+    async def list(
+        self,
+        ruleset_code: str,
+        *,
+        kind: str | None = None,
+        q: str | None = None,
+        offset: int = 0,
+        limit: int = 100,
+    ) -> tuple[list[SrdEntry], int]: ...
+    async def get(self, ruleset_code: str, kind: str, slug: str) -> SrdEntry | None: ...
+    async def kinds(self, ruleset_code: str) -> list[tuple[str, int]]: ...
+    async def seed(self, entries: list[SrdEntry] | tuple[SrdEntry, ...]) -> int: ...
+
+
 class Repositories(Protocol):
     users: UserRepository
     identities: IdentityRepository
     sessions: SessionRepository
     characters: CharacterRepository
+    srd: SrdRepository
 
     async def ensure_indexes(self) -> None: ...
     async def ping(self) -> None: ...

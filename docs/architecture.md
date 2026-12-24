@@ -51,26 +51,32 @@ backend/
     modules/
       auth/                 # регистрация, вход, сессии, CSRF, пароли, OAuth (Yandex ID)
       account/              # профиль, настройки, удаление аккаунта, отвязка identity
-      meta/                 # список систем и лицензии (статические на этапе 2)
+      meta/                 # список систем, лицензии и метаданные SRD-пакетов
+      srd/
+        packs.py            # загрузчик кэшированных пакетов, метаданные класса/подкласса/вида
+        schemas.py          # SrdEntryOut, SrdListResponse, SrdKindsResponse
+        router.py           # публичный /api/v1/srd/{ruleset}/entries, /kinds
       characters/
         common.py           # StrictModel, UUID-валидатор, палитра, avatar_color
         dnd.py              # Pydantic-схема D&D 5e 2014/2024
         daggerheart.py      # Pydantic-схема Daggerheart
-        engine.py           # валидация data, summary, computed, правила ресурсов
+        engine.py           # валидация data, summary, computed D&D/Daggerheart, правила ресурсов
         schemas.py          # payload/response-модели API персонажей
         service.py          # CRUD, ownership, optimistic locking, calculate
         router.py           # /api/v1/characters и /api/v1/rulesets/{code}/calculate
-  tests/                    # pytest: auth, oauth, platform, characters
+  data/srd/                 # srd-5.1.json, srd-5.2.json — встроенные детерминированные SRD-пакеты
+  tests/                    # pytest: auth, oauth, platform, characters, srd_rules
 ```
 
 ### 3.2. Модули и зависимости
 
 - **`core`** — конфигурация, доменные модели, безопасность, middleware, ошибки. Не зависит от модулей.
-- **`repositories`** — `UserRepository`, `IdentityRepository`, `SessionRepository`, `CharacterRepository` и агрегат `Repositories` с `ensure_indexes()`, `ping()`, `close()`. Реализации взаимозаменяемы через `Settings.use_memory_db`.
+- **`repositories`** — `UserRepository`, `IdentityRepository`, `SessionRepository`, `CharacterRepository`, `SrdRepository` и агрегат `Repositories` с `ensure_indexes()` (включая seed SRD-пакетов), `ping()`, `close()`. Реализации взаимозаменяемы через `Settings.use_memory_db`; `MemoryRepositories` наполняет SRD из пакетов при создании.
 - **`auth`** — `AuthService` управляет пользователями, сессиями, паролями и OAuth; `deps.py` содержит зависимости `get_current_session`, `require_csrf`, `rate_limit_auth`.
 - **`account`** — операции над текущим пользователем (`/me`, `/me/settings`, `/account`, `/account/identities/{provider}`), переиспользует `AuthService`.
-- **`meta`** — публичные справочники систем и лицензий; на этапе 2 захардкожены, на этапе 3–4 будут связаны с SRD-пакетами.
-- **`characters`** — валидация листов по системам, расчёт `computed` и `summary`, сервис с проверкой владельца, optimistic locking и лимитом персонажей.
+- **`meta`** — публичные справочники систем и лицензий; `/api/v1/rulesets` обогащается `srd_available`, `srd_version`, `srd_entry_count` из загруженных пакетов, `/api/v1/meta/licenses` перечисляет `srd-5.1`/`srd-5.2` (CC BY 4.0).
+- **`srd`** — встроенные пакеты SRD 5.1/5.2 (`load_srd_packs`, метаданные классов/подклассов/видов) и публичный API поиска/деталей/типов записей.
+- **`characters`** — валидация листов по системам, расчёт `computed` (полный движок D&D 5e с мультиклассом, baseline Daggerheart) и `summary`, сервис с проверкой владельца, optimistic locking и лимитом персонажей.
 
 ### 3.3. Обработка запроса
 
@@ -105,17 +111,24 @@ frontend/src/
     layout/               # AppShell, AuthLayout, PublicLayout
   components/             # BaseDialog, ToastHost, AvatarBadge, PasswordField, ...
     characters/           # CharacterCard, CreateCharacterDialog
+    srd/                  # SrdPicker (поиск, фильтры, карточки, bottom sheet/dialog)
+    sheet/                # секции листа D&D 5e (Basics, Abilities, Combat, Spells,
+                          # Features, Inventory, Notes) + SheetOverrideInput
+    wizard/               # WizardChoiceCard и шаги визарда D&D 5e (System..Finish)
     settings/             # PasswordDialog, DeleteAccountDialog
   pages/                  # Login, Register, OAuthCallback, Characters, CharacterSheet,
                           # CharacterWizard, Settings, About, Privacy, NotFound
   stores/                 # Pinia: auth, characters, ui
-  shared/                 # api.ts, types.ts, validation.ts, theme.ts, oauth.ts, characters.ts
+  shared/                 # api.ts, types.ts, validation.ts, theme.ts, oauth.ts, characters.ts,
+                          # srd.ts, dnd.ts, dndSheet.ts, wizard.ts
   i18n/                   # русские строки (ru.ts)
-  tests/                  # Vitest: api, auth, characters, validation
+  tests/                  # Vitest: api, auth, characters, validation, dnd, srd, wizard
 ```
 
 - **Роутинг:** `createWebHistory`, guard загружает `auth.bootstrap()`, защищает `requiresAuth` (редирект на `/login?next=...`), не пускает авторизованных на `guestOnly` (`/login`, `/register`), проверяет `next` только как внутренний путь.
 - **Состояние:** Pinia-сторы `auth` (пользователь, идентичности, настройки, CSRF, bootstrap), `characters` (список, фильтры, действия), `ui` (тосты, в том числе с действием «Вернуть»). Фильтры списка намеренно не сохраняются в URL/localStorage и сбрасываются при выходе.
+- **Лист и визард D&D 5e:** `useDndSheet` (`shared/dndSheet.ts`) держит загруженный `data`, `computed`, dirty-состояние, live-пересчёт через `calculate` (debounce 200 мс) и явное сохранение `PUT` с `version`/`If-Match` (обработка `409`/`422`/`404`/`503`); секции листа — `components/sheet/*`. Визард (`CharacterWizardPage` + `components/wizard/*`) хранит черновик в `localStorage` (`tc:wizard:{userId}:{ruleset}`), валидирует шаги и собирает `data` в `shared/wizard.ts` (используя `shared/srd.ts` и `shared/dnd.ts`).
+- **SRD и пикер:** публичные функции `shared/srd.ts` (`searchSrdEntries`, детали, виды, русские подписи/факты); `SrdPicker` используется на листе и в визарде, выбранные сущности сохраняются в листе как `ref` + снимок.
 - **HTTP:** `shared/api.ts` — обёртка над `fetch` с `credentials: 'same-origin'`, автоматической подстановкой `X-CSRF-Token` для мутаций, нормализацией ошибок в `ApiError`, обработкой `204`, `Retry-After` и глобальным обработчиком `401`.
 - **Тема:** тёмная по умолчанию, светлая через `:root[data-theme="light"]`; выбор `system` следует `prefers-color-scheme`, значение хранится в `localStorage` (`tc:theme`) и синхронизируется с настройками пользователя.
 - **i18n:** все пользовательские строки в `ru.ts`; форматирование дат/плюрализация — в `shared/characters.ts`.
@@ -157,8 +170,8 @@ deploy/
 
 ## 7. Ограничения и развитие
 
-- **Этап 2 baseline:** `computed` D&D и Daggerheart реализует базовые формулы; полный движок правил (включая официальные таблицы мультикласса и все особенности классов) — этапы 3–4. Подробный список формул — в [sheets/dnd5e.md](sheets/dnd5e.md#6-расчёты-computed-на-этапе-2) и [sheets/daggerheart.md](sheets/daggerheart.md#5-расчёты-computed-на-этапе-2).
-- Страницы листа и визарда на этапе 2 — заглушки с маршрутами `/characters/:id` и `/characters/new`.
-- SRD-коллекции и API справочника ещё не реализованы; `/api/v1/rulesets` и `/api/v1/meta/licenses` отдают статические данные.
+- **Движок D&D 5e — расчётный (этап 3), Daggerheart — baseline (этап 2/4):** для D&D считаются мультикласс, полу-/третькастеры, пул договора, Unarmored Defense, HP/кости хитов, КД, атаки и spell save DC/атака; полный движок Daggerheart — этап 4. Подробный список формул — в [sheets/dnd5e.md](sheets/dnd5e.md#6-расчёты-computed) и [sheets/daggerheart.md](sheets/daggerheart.md#5-расчёты-computed-на-этапе-2).
+- Страницы листа и визарда D&D 5e реализованы; для Daggerheart лист и визард — заглушки до этапа 4.
+- SRD-справочник ограничен встроенными пакетами 5.1/5.2 (загружаются в `srd_entries` при старте); пользовательских/хоумбрю-паков и коллекции `rulesets` нет, системы и лицензии собираются в `meta` из пакетов.
 - In-memory rate limiter подходит для одного процесса; при горизонтальном масштабировании потребуется общее хранилище.
 - Переход на PostgreSQL возможен через новые реализации Protocol-репозиториев; сервисы и API при этом не меняются.

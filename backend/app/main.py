@@ -23,6 +23,7 @@ from app.modules.characters.router import router as characters_router
 from app.modules.characters.router import rules_router as rules_router
 from app.modules.characters.service import CharacterService
 from app.modules.meta.router import router as meta_router
+from app.modules.srd.router import router as srd_router
 from app.repositories import Repositories, build_repositories
 
 logger = logging.getLogger(__name__)
@@ -129,6 +130,7 @@ def create_app(
     app.include_router(auth_router)
     app.include_router(account_router)
     app.include_router(meta_router)
+    app.include_router(srd_router)
     app.include_router(characters_router)
     app.include_router(rules_router)
 

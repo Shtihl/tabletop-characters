@@ -82,3 +82,35 @@ class Character(BaseModel):
     created_at: datetime
     updated_at: datetime
     archived_at: datetime | None = None
+
+
+SrdKind = Literal[
+    "class",
+    "subclass",
+    "species",
+    "subspecies",
+    "background",
+    "feat",
+    "feature",
+    "spell",
+    "equipment",
+]
+
+
+class SrdEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    ruleset_code: str
+    content_version: str
+    kind: SrdKind
+    slug: str
+    name: str
+    summary: str = ""
+    source: str = ""
+    license: str = "CC BY 4.0"
+    data: dict[str, Any] = Field(default_factory=dict)
+
+    @property
+    def ref(self) -> str:
+        return self.id

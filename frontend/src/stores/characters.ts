@@ -169,11 +169,17 @@ export const useCharactersStore = defineStore('characters', {
       await this.load()
     },
 
-    async createCharacter(rulesetCode: RulesetCode, name: string): Promise<CharacterDetail> {
-      const detail = await api.post<CharacterDetail>('/characters', {
+    async createCharacter(
+      rulesetCode: RulesetCode,
+      name: string,
+      data?: Record<string, unknown>,
+    ): Promise<CharacterDetail> {
+      const payload: Record<string, unknown> = {
         ruleset_code: rulesetCode,
         name: name.trim(),
-      })
+      }
+      if (data !== undefined) payload.data = data
+      const detail = await api.post<CharacterDetail>('/characters', payload)
       const item = toListItem(detail)
       if (this.loaded && this.matchesCurrentFilters(item) && !this.items.some((c) => c.id === item.id)) {
         if (this.sort === 'name') {
